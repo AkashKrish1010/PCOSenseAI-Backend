@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.routers import analyze, chat, wellness
+from app.routers import analyze, chat, wellness, auth
 
 app = FastAPI(
     title="PCOSense AI Backend",
@@ -24,6 +24,7 @@ app.add_middleware(
 app.include_router(analyze.router)
 app.include_router(chat.router)
 app.include_router(wellness.router)
+app.include_router(auth.router)
 
 # ── Root Welcome Endpoint ──────────────────────────────────────────────
 @app.get("/")
