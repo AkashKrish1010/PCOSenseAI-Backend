@@ -3,6 +3,7 @@ import json
 from fastapi import APIRouter, HTTPException, UploadFile, File
 from google import genai
 from google.genai import types
+from pydantic import ValidationError
 from app.schemas import LabDataUpload, AnalysisResponse, PatientInfo, ContributorItem, DiagnosticMetrics, ManagementArea
 from typing import List
 
@@ -337,6 +338,28 @@ async def upload_and_analyze_report(file: UploadFile = File(...)):
         
     except HTTPException as he:
         raise he
+    except json.JSONDecodeError:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "INVALID_PCOS_REPORT",
+                "message": "The document structure could not be processed. Please ensure you are uploading a clear and complete medical report."
+            }
+        )
+    except ValidationError as ve:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "INVALID_PCOS_REPORT",
+                "message": "We were unable to extract valid PCOS diagnostic indicators from this document. Please ensure you are uploading a clear and complete medical report that includes metrics like LH, FSH, Testosterone, and Glucose/Insulin levels."
+            }
+        )
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Failed to parse or analyze document: {str(e)}")
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error_code": "GENERAL_ERROR",
+                "message": f"Failed to parse or analyze document: {str(e)}"
+            }
+        )
 
