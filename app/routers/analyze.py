@@ -219,9 +219,17 @@ def analyze_lab_data(data: LabDataUpload):
 
 
 PARSER_PROMPT = """
-You are an expert laboratory document reader and extractor. Read the attached medical report document and extract the following patient parameters and clinical values.
+You are an expert laboratory document reader and extractor. Read the attached document and perform two sequential steps:
 
-Locate the following values precisely:
+STEP 1: RELEVANCE CLASSIFICATION (CRITICAL)
+Analyze the document content and determine if it is a valid medical laboratory report, hormone panel, blood test results, or diagnostic report related to PCOS or women's health.
+- Set `is_valid_pcos_report` to true ONLY if the document contains actual readable laboratory parameters, test names, tables, or numeric clinical metrics (such as LH, FSH, Testosterone, Glucose, Insulin, or anything related to pcos or womens periodsetc.).
+- Set `is_valid_pcos_report` to false if the document is a logo, brand icon, template placeholder, screenshot of code, general photo/image, restaurant menu, invoice, receipt, dental report, or any other document that does not contain actual hormone/metabolic blood test results.
+- A logo image of a medical company, by itself, is NOT a valid medical report. It must contain numeric lab results or clinical diagnosis text. If not, set `is_valid_pcos_report` to false.
+- If `is_valid_pcos_report` is false, you MUST provide a specific explanation in `invalid_reason` detailing what the document actually appears to be (e.g. "The uploaded document appears to be a brand logo or logo graphic, not a clinical blood report panel.", "This is a billing receipt, not a hormone test panel.", or "No readable medical hormone or metabolic parameters were detected in this image.").
+
+STEP 2: PARAMETER EXTRACTION
+If and only if `is_valid_pcos_report` is true, locate and extract the following values:
 1. Patient Name (string) -> patient_name
 2. Patient Age (integer) -> patient_age
 3. Cycle Day (integer) -> cycle_day
@@ -235,21 +243,39 @@ Locate the following values precisely:
 11. FSHR mutation flag (boolean, true if mentioned as detected, variant, positive, or present) -> has_fshr_mut
 12. INS mutation flag (boolean, true if mentioned as detected, variant, positive, or present) -> has_ins_mut
 
+COMPLIANCE RULES:
+- If `is_valid_pcos_report` is false, you must still output a JSON object, but set `is_valid_pcos_report` to false, set `invalid_reason` to the explanation, and you can leave other values as default or null.
+- If the document IS a valid medical report but some specific values are missing, extract the values that are present, and use these exact default values for the missing ones:
+  - patient_name: "Patient"
+  - patient_age: 28
+  - cycle_day: 14
+  - cycle_phase: "Follicular"
+  - lh: 5.0
+  - fsh: 5.0
+  - free_testosterone: 30.0
+  - fasting_insulin: 5.0
+  - fasting_glucose: 80.0
+  - vitamin_d: 30.0
+  - has_fshr_mut: false
+  - has_ins_mut: false
+
 Output ONLY a raw JSON object matching the exact structure below. Do not wrap in markdown or backticks.
 
-Example JSON output:
+Example JSON output structure (if INVALID):
 {
-  "patient_name": "Aanya Sharma",
-  "patient_age": 26,
-  "cycle_day": 8,
+  "is_valid_pcos_report": false,
+  "invalid_reason": "The uploaded document appears to be a logo image, not a clinical blood report.",
+  "patient_name": "Patient",
+  "patient_age": 28,
+  "cycle_day": 14,
   "cycle_phase": "Follicular",
-  "lh": 14.3,
-  "fsh": 5.1,
-  "free_testosterone": 82.0,
-  "fasting_insulin": 16.5,
-  "fasting_glucose": 95.0,
-  "vitamin_d": 18.0,
-  "has_fshr_mut": true,
+  "lh": 5.0,
+  "fsh": 5.0,
+  "free_testosterone": 30.0,
+  "fasting_insulin": 5.0,
+  "fasting_glucose": 80.0,
+  "vitamin_d": 30.0,
+  "has_fshr_mut": false,
   "has_ins_mut": false
 }
 """
@@ -291,12 +317,26 @@ async def upload_and_analyze_report(file: UploadFile = File(...)):
         # Parse extracted JSON values
         parsed_data = json.loads(response.text)
         
+        # Check if the AI determined this report is invalid/irrelevant
+        if not parsed_data.get("is_valid_pcos_report", True):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "INVALID_PCOS_REPORT",
+                    "message": parsed_data.get("invalid_reason") or "The uploaded document is not a valid medical report related to PCOS or women's health."
+                }
+            )
+        
         # Validate through Pydantic model
-        lab_upload = LabDataUpload(**parsed_data)
+        # Pop keys that aren't in LabDataUpload model to prevent validation issues
+        lab_upload_data = {k: v for k, v in parsed_data.items() if k not in ["is_valid_pcos_report", "invalid_reason"]}
+        lab_upload = LabDataUpload(**lab_upload_data)
         
         # Compute dynamic clinical results deterministically
         return analyze_lab_data(lab_upload)
         
+    except HTTPException as he:
+        raise he
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Failed to parse or analyze document: {str(e)}")
 
